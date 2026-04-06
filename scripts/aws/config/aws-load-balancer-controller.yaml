@@ -1,0 +1,11 @@
+serviceAccount:
+  create: true
+  name: aws-load-balancer-controller
+nodeSelector:
+  kubernetes.io/os: linux
+  workload: core
+tolerations:
+  - key: "workload"
+    operator: "Equal"
+    value: "core"
+    effect: "NoSchedule"

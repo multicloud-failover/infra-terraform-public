@@ -1,0 +1,114 @@
+name: terraform-aws-apply
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Type 'apply' to run apply (plans will still run before apply)"
+        required: true
+permissions:
+  id-token: write
+  contents: read
+  actions: read
+
+env:
+  AWS_REGION: ap-northeast-2
+  TF_IN_AUTOMATION: "true"
+  TF_BACKEND_BUCKET: petcl-tfstate
+  TF_BACKEND_DYNAMODB_TABLE: ""
+  TF_BACKEND_KEY_CORE: aws/seoul/core/terraform.tfstate
+  CORE_TFVARS_SSM_PARAM: CORE_TFVARS
+
+jobs:
+  core-plan:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false
+    name: Core - Plan
+    runs-on: [self-hosted, aws-default]
+    defaults:
+      run:
+        working-directory: terraform/aws/seoul-core
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_IAM_ROLE_ARN }}
+          role-session-name: gha-stage1-plan
+      - name: Fetch tfvars from SSM (stage 1)
+        run: |
+          set -euo pipefail
+          outfile="$(mktemp "${RUNNER_TEMP}/core.XXXXXX.tfvars")"
+          : "${CORE_TFVARS_SSM_PARAM:?CORE_TFVARS_SSM_PARAM is required}"
+          aws ssm get-parameter --name "${CORE_TFVARS_SSM_PARAM}" --with-decryption --query 'Parameter.Value' --output text > "${outfile}"
+          echo "TF_VARS_FILE=${outfile}" >> "$GITHUB_ENV"
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_wrapper: false }
+      - name: Terraform init (core)
+        run: |
+          set -euo pipefail
+          args=(
+            "-backend-config=bucket=${TF_BACKEND_BUCKET}"
+            "-backend-config=key=${TF_BACKEND_KEY_CORE}"
+            "-backend-config=region=${AWS_REGION}"
+            "-backend-config=encrypt=true"
+          )
+          if [ -n "${TF_BACKEND_DYNAMODB_TABLE}" ]; then
+            args+=("-backend-config=dynamodb_table=${TF_BACKEND_DYNAMODB_TABLE}")
+          fi
+          terraform init "${args[@]}"
+      - name: Terraform plan (core)
+        run: terraform plan -input=false -var-file="${TF_VARS_FILE}"
+      - name: Cleanup tfvars
+        if: always()
+        run: |
+          set -euo pipefail
+          rm -f "${TF_VARS_FILE:-}"
+
+  apply-core:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.apply == 'apply'
+    name: Apply Core
+    runs-on: [self-hosted, aws-default]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_IAM_ROLE_ARN }}
+          role-session-name: gha-apply-core
+      - name: Fetch tfvars for core
+        run: |
+          set -euo pipefail
+          outfile="$(mktemp "${RUNNER_TEMP}/core.XXXXXX.tfvars")"
+          : "${CORE_TFVARS_SSM_PARAM:?CORE_TFVARS_SSM_PARAM is required}"
+          aws ssm get-parameter --name "${CORE_TFVARS_SSM_PARAM}" --with-decryption --query 'Parameter.Value' --output text > "${outfile}"
+          echo "TF_VARS_CORE=${outfile}" >> "$GITHUB_ENV"
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_wrapper: false }
+      - name: Plan and apply core
+        working-directory: terraform/aws/seoul-core
+        run: |
+          set -euo pipefail
+          planfile="${RUNNER_TEMP}/aws-core.tfplan"
+          args=(
+            "-backend-config=bucket=${TF_BACKEND_BUCKET}"
+            "-backend-config=key=${TF_BACKEND_KEY_CORE}"
+            "-backend-config=region=${AWS_REGION}"
+            "-backend-config=encrypt=true"
+          )
+          if [ -n "${TF_BACKEND_DYNAMODB_TABLE}" ]; then
+            args+=("-backend-config=dynamodb_table=${TF_BACKEND_DYNAMODB_TABLE}")
+          fi
+          terraform init "${args[@]}"
+          terraform plan -input=false -lock-timeout=10m -out="${planfile}" -var-file="${TF_VARS_CORE}"
+          terraform apply -input=false -auto-approve "${planfile}"
+          rm -f "${planfile}"
+      - name: Cleanup tfvars
+        if: always()
+        run: |
+          set -euo pipefail
+          rm -f "${TF_VARS_CORE:-}"

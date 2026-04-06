@@ -1,0 +1,58 @@
+project     = ""
+account_id  = ""
+aws_region  = ""
+region_alias = ""
+cloud_index  = 1
+region_index = 1
+az_suffixes  = ["a", "c"]
+
+ec2_key_name   = "" # relative to terraform running directory
+ec2_instance_type     = ""
+ec2_ubuntu_version    = ""
+ec2_allowed_ssh_cidrs = [""] # restrict to your IP ranges
+
+db_name           = ""
+db_username       = ""
+db_username_param = "/your/db/username"
+db_password       = "" # optional plaintext; leave empty to use Secrets Manager
+db_password_secret_id = "your/db/password"
+db_instance_class = ""
+rds_backup_retention_period = 1
+rds_binlog_retention_hours  = 24
+rds_auto_minor_version_upgrade = false
+rds_allowed_cidr_blocks = ["10.200.0.0/16"]
+
+eks_cluster_version          = ""
+core_node_instance_type      = "t3.medium"
+aws_lb_controller_policy_version = "v2.17.0"
+core_node_min_size     = 1
+core_node_max_size     = 3
+core_node_desired_size = 1
+
+karpenter_controller_role_name = "your-karpenter-controller-role"
+karpenter_node_role_name       = "your-karpenter-node-role"
+karpenter_queue_name           = "your-karpenter-queue"
+
+github_repo                                  = ""
+github_runner_label                           = "aws-default,aws-platform"
+github_runner_version                         = ""
+github_runner_scope                           = "repo"  # or "org"
+github_org                                    = ""      # required when github_runner_scope = "org"
+github_runner_name                            = ""      # optional; defaults to hostname
+github_app_id                                 = ""
+github_app_installation_id                    = ""
+github_app_private_key_secret_id              = ""
+
+# external_secrets_namespace       = "external-secrets"
+# external_secrets_service_account = "external-secrets"
+# external_secrets_role_name        = ""
+# external_secrets_policy_name      = ""
+# external_secrets_additional_secret_arns = []
+# external_secrets_additional_param_arns  = []
+# external_secrets_kms_key_arns           = []
+
+# external_dns_namespace       = "kube-system"
+# external_dns_service_account = "external-dns"
+# external_dns_role_name        = ""
+# external_dns_policy_name      = ""
+# external_dns_hosted_zone_ids  = ["Z1234567890ABC"]

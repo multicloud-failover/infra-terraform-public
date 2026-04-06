@@ -1,0 +1,330 @@
+name: terraform-drift-detection
+
+on:
+  schedule:
+    - cron: "0 */12 * * *"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+  actions: read
+
+concurrency:
+  group: terraform-drift-detection
+  cancel-in-progress: false
+
+env:
+  TF_IN_AUTOMATION: "true"
+  AWS_REGION: ap-northeast-2
+  TF_BACKEND_BUCKET: petcl-tfstate
+  TF_BACKEND_DYNAMODB_TABLE: ""
+  TF_BACKEND_KEY_CORE: aws/seoul/core/terraform.tfstate
+  CORE_TFVARS_SSM_PARAM: CORE_TFVARS
+  TF_BACKEND_PREFIX: gcp/seoul
+  TFVARS_PROJECT_ID: kdt2-final-project-t2
+  TFVARS_LOCATION: asia-northeast1
+  TFVARS_PARAMETER_ID: TERRAFORM_TFVARS
+  TFVARS_VERSION_ID: v7
+  GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+  GCP_TF_SERVICE_ACCOUNT: ${{ vars.GCP_TF_SERVICE_ACCOUNT }}
+
+jobs:
+  runner-status:
+    name: Check Runner Availability
+    runs-on: ubuntu-latest
+    outputs:
+      aws_default_online: ${{ steps.check.outputs.aws_default_online }}
+      gcp_default_online: ${{ steps.check.outputs.gcp_default_online }}
+    steps:
+      - id: check
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const runners = await github.paginate(github.rest.actions.listSelfHostedRunnersForRepo, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              per_page: 100,
+            });
+
+            function hasOnlineRunner(label) {
+              return runners.some((runner) =>
+                runner.status === "online" &&
+                runner.labels.some((item) => item.name === "self-hosted") &&
+                runner.labels.some((item) => item.name === label)
+              );
+            }
+
+            core.setOutput("aws_default_online", String(hasOnlineRunner("aws-default")));
+            core.setOutput("gcp_default_online", String(hasOnlineRunner("gcp-default")));
+
+  aws-core:
+    name: Drift Check (AWS Core)
+    needs: runner-status
+    if: (github.event_name == 'workflow_dispatch' || vars.ENABLE_DRIFT_DETECTION == 'true') && needs.runner-status.outputs.aws_default_online == 'true'
+    runs-on: [self-hosted, aws-default]
+    defaults:
+      run:
+        working-directory: terraform/aws/seoul-core
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_IAM_ROLE_ARN }}
+          role-session-name: gha-drift-aws-core
+      - id: state-check
+        name: Check AWS core state availability
+        run: |
+          set -euo pipefail
+          if aws s3api head-object --bucket "${TF_BACKEND_BUCKET}" --key "${TF_BACKEND_KEY_CORE}" >/dev/null 2>&1; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Skip when AWS core state is absent
+        if: steps.state-check.outputs.skip == 'true'
+        run: echo "AWS core state not found. Skipping drift detection."
+      - name: Fetch tfvars from SSM
+        if: steps.state-check.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          outfile="$(mktemp "${RUNNER_TEMP}/core.XXXXXX.tfvars")"
+          : "${CORE_TFVARS_SSM_PARAM:?CORE_TFVARS_SSM_PARAM is required}"
+          aws ssm get-parameter --name "${CORE_TFVARS_SSM_PARAM}" --with-decryption --query 'Parameter.Value' --output text > "${outfile}"
+          echo "TF_VARS_FILE=${outfile}" >> "$GITHUB_ENV"
+      - uses: hashicorp/setup-terraform@v3
+        if: steps.state-check.outputs.skip != 'true'
+        with:
+          terraform_wrapper: false
+      - name: Terraform init
+        if: steps.state-check.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          args=(
+            "-backend-config=bucket=${TF_BACKEND_BUCKET}"
+            "-backend-config=key=${TF_BACKEND_KEY_CORE}"
+            "-backend-config=region=${AWS_REGION}"
+            "-backend-config=encrypt=true"
+          )
+          if [ -n "${TF_BACKEND_DYNAMODB_TABLE}" ]; then
+            args+=("-backend-config=dynamodb_table=${TF_BACKEND_DYNAMODB_TABLE}")
+          fi
+          terraform init "${args[@]}"
+      - name: Terraform drift plan
+        if: steps.state-check.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          status=0
+          if terraform plan -input=false -refresh-only -detailed-exitcode -lock-timeout=10m -var-file="${TF_VARS_FILE}"; then
+            status=0
+          else
+            status=$?
+          fi
+          if [ "${status}" -eq 1 ]; then
+            exit 1
+          fi
+          if [ "${status}" -eq 2 ]; then
+            echo "AWS core drift detected." >&2
+            exit 1
+          fi
+      - name: Cleanup tfvars
+        if: always()
+        run: |
+          set -euo pipefail
+          rm -f "${TF_VARS_FILE:-}"
+
+  gcp-core:
+    name: Drift Check (GCP Core)
+    needs: runner-status
+    if: (github.event_name == 'workflow_dispatch' || vars.ENABLE_DRIFT_DETECTION == 'true') && needs.runner-status.outputs.gcp_default_online == 'true'
+    runs-on: [self-hosted, gcp-default]
+    defaults:
+      run:
+        working-directory: terraform/gcp/seoul-core
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify GCP auth inputs
+        run: |
+          set -euo pipefail
+          : "${GCP_WORKLOAD_IDENTITY_PROVIDER:?GCP_WORKLOAD_IDENTITY_PROVIDER is required}"
+          : "${GCP_TF_SERVICE_ACCOUNT:?GCP_TF_SERVICE_ACCOUNT is required}"
+      - name: Authenticate to GCP (OIDC)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ env.GCP_TF_SERVICE_ACCOUNT }}
+          token_format: "access_token"
+          access_token_scopes: "https://www.googleapis.com/auth/cloud-platform"
+      - name: Ensure unzip is installed
+        run: |
+          set -euo pipefail
+          if ! command -v unzip >/dev/null 2>&1; then
+            sudo apt-get update -y
+            sudo apt-get install -y unzip
+          fi
+      - id: state-check
+        name: Check GCP core state availability
+        run: |
+          set -euo pipefail
+          if gcloud storage ls "gs://${TF_BACKEND_BUCKET}/${TF_BACKEND_PREFIX}/default.tfstate" >/dev/null 2>&1; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Skip when GCP core state is absent
+        if: steps.state-check.outputs.skip == 'true'
+        run: echo "GCP core state not found. Skipping drift detection."
+      - uses: hashicorp/setup-terraform@v3
+        if: steps.state-check.outputs.skip != 'true'
+        with:
+          terraform_wrapper: false
+      - name: Fetch tfvars from Parameter Manager
+        if: steps.state-check.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          outfile="$(mktemp "${RUNNER_TEMP}/gcp.XXXXXX.tfvars")"
+
+          if [ "${TFVARS_LOCATION}" != "global" ]; then
+            gcloud --quiet config set api_endpoint_overrides/parametermanager \
+              "https://parametermanager.${TFVARS_LOCATION}.rep.googleapis.com/"
+          else
+            gcloud --quiet config unset api_endpoint_overrides/parametermanager || true
+          fi
+
+          if gcloud parametermanager --help >/dev/null 2>&1; then
+            PM=(gcloud parametermanager)
+          else
+            PM=(gcloud beta parametermanager)
+          fi
+
+          RESP="$("${PM[@]}" parameters versions describe "${TFVARS_VERSION_ID}" \
+            --project="${TFVARS_PROJECT_ID}" \
+            --location="${TFVARS_LOCATION}" \
+            --parameter="${TFVARS_PARAMETER_ID}" \
+            --format='json')"
+
+          data_b64="$(echo "${RESP}" | jq -r '.payload.data // empty')"
+          data_txt="$(echo "${RESP}" | jq -r '.payload.text // empty')"
+
+          if [ -n "${data_b64}" ]; then
+            printf '%s' "${data_b64}" | base64 -d > "${outfile}"
+          elif [ -n "${data_txt}" ]; then
+            printf '%s\n' "${data_txt}" > "${outfile}"
+          else
+            echo "Empty payload from Parameter Manager (check project/location/parameter/version/IAM)" >&2
+            echo "Response: ${RESP}" >&2
+            exit 1
+          fi
+
+          echo "TF_VARS_FILE=${outfile}" >> "$GITHUB_ENV"
+      - name: Terraform init
+        if: steps.state-check.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          terraform init \
+            -backend-config="bucket=${TF_BACKEND_BUCKET}" \
+            -backend-config="prefix=${TF_BACKEND_PREFIX}"
+      - name: Terraform drift plan
+        if: steps.state-check.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          status=0
+          if terraform plan -input=false -refresh-only -detailed-exitcode -lock-timeout=10m -var-file="${TF_VARS_FILE}"; then
+            status=0
+          else
+            status=$?
+          fi
+          if [ "${status}" -eq 1 ]; then
+            exit 1
+          fi
+          if [ "${status}" -eq 2 ]; then
+            echo "GCP core drift detected." >&2
+            exit 1
+          fi
+      - name: Cleanup tfvars
+        if: always()
+        run: |
+          set -euo pipefail
+          rm -f "${TF_VARS_FILE:-}"
+
+  vpn:
+    name: Drift Check (AWS <-> GCP VPN)
+    needs: runner-status
+    if: (github.event_name == 'workflow_dispatch' || vars.ENABLE_DRIFT_DETECTION == 'true') && needs.runner-status.outputs.gcp_default_online == 'true'
+    runs-on: [self-hosted, gcp-default]
+    defaults:
+      run:
+        working-directory: terraform/vpn-aws-gcp
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_IAM_ROLE_ARN }}
+          role-session-name: gha-drift-vpn
+      - name: Verify GCP auth inputs
+        run: |
+          set -euo pipefail
+          : "${GCP_WORKLOAD_IDENTITY_PROVIDER:?GCP_WORKLOAD_IDENTITY_PROVIDER is required}"
+          : "${GCP_TF_SERVICE_ACCOUNT:?GCP_TF_SERVICE_ACCOUNT is required}"
+      - name: Authenticate to GCP (OIDC)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ env.GCP_TF_SERVICE_ACCOUNT }}
+          token_format: "access_token"
+          access_token_scopes: "https://www.googleapis.com/auth/cloud-platform"
+      - id: state-check
+        name: Check core state availability for VPN
+        run: |
+          set -euo pipefail
+          aws_state_ok=true
+          gcp_state_ok=true
+
+          if ! aws s3api head-object --bucket "${TF_BACKEND_BUCKET}" --key "${TF_BACKEND_KEY_CORE}" >/dev/null 2>&1; then
+            aws_state_ok=false
+          fi
+
+          if ! gcloud storage ls "gs://${TF_BACKEND_BUCKET}/${TF_BACKEND_PREFIX}/default.tfstate" >/dev/null 2>&1; then
+            gcp_state_ok=false
+          fi
+
+          if [ "${aws_state_ok}" = "true" ] && [ "${gcp_state_ok}" = "true" ]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Skip when core states are absent
+        if: steps.state-check.outputs.skip == 'true'
+        run: echo "AWS or GCP core state is absent. Skipping VPN drift detection."
+      - uses: hashicorp/setup-terraform@v3
+        if: steps.state-check.outputs.skip != 'true'
+        with:
+          terraform_wrapper: false
+      - name: Terraform init
+        if: steps.state-check.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          terraform init \
+            -backend-config="bucket=${TF_BACKEND_BUCKET}" \
+            -backend-config="prefix=gcp/seoul/vpn"
+      - name: Terraform drift plan
+        if: steps.state-check.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          status=0
+          if terraform plan -input=false -refresh-only -detailed-exitcode -lock-timeout=10m; then
+            status=0
+          else
+            status=$?
+          fi
+          if [ "${status}" -eq 1 ]; then
+            exit 1
+          fi
+          if [ "${status}" -eq 2 ]; then
+            echo "VPN drift detected." >&2
+            exit 1
+          fi

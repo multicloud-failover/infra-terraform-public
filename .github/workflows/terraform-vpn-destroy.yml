@@ -1,0 +1,70 @@
+name: terraform-vpn-destroy
+
+on:
+  workflow_dispatch:
+    inputs:
+      destroy:
+        description: "Type 'destroy' to run destroy"
+        required: true
+
+permissions:
+  id-token: write
+  contents: read
+  actions: read
+
+env:
+  AWS_REGION: ap-northeast-2
+  TF_IN_AUTOMATION: "true"
+  TF_BACKEND_BUCKET: petcl-tfstate
+  TF_BACKEND_PREFIX: gcp/seoul/vpn
+  GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+  GCP_TF_SERVICE_ACCOUNT: ${{ vars.GCP_TF_SERVICE_ACCOUNT }}
+
+jobs:
+  destroy:
+    if: github.event.inputs.destroy == 'destroy'
+    name: Destroy (AWS <-> GCP VPN)
+    runs-on: [self-hosted, gcp-default]
+    permissions:
+      id-token: write
+      contents: read
+      actions: read
+    defaults:
+      run:
+        working-directory: terraform/vpn-aws-gcp
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_IAM_ROLE_ARN }}
+          role-session-name: gha-destroy-vpn
+
+      - name: Verify GCP auth inputs
+        run: |
+          set -euo pipefail
+          : "${GCP_WORKLOAD_IDENTITY_PROVIDER:?GCP_WORKLOAD_IDENTITY_PROVIDER is required}"
+          : "${GCP_TF_SERVICE_ACCOUNT:?GCP_TF_SERVICE_ACCOUNT is required}"
+
+      - name: Authenticate to GCP (OIDC)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ env.GCP_TF_SERVICE_ACCOUNT }}
+          token_format: "access_token"
+          access_token_scopes: "https://www.googleapis.com/auth/cloud-platform"
+
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_wrapper: false }
+
+      - name: Terraform init
+        run: |
+          set -euo pipefail
+          terraform init \
+            -backend-config="bucket=${TF_BACKEND_BUCKET}" \
+            -backend-config="prefix=${TF_BACKEND_PREFIX}"
+
+      - name: Terraform destroy
+        run: terraform destroy -input=false -auto-approve -lock-timeout=10m

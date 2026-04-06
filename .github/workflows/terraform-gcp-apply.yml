@@ -1,0 +1,229 @@
+name: terraform-gcp-apply
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Type 'apply' to run apply"
+        required: true
+
+permissions:
+  id-token: write
+  contents: read
+  actions: read
+
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_BACKEND_BUCKET: petcl-tfstate
+  TF_BACKEND_PREFIX: gcp/seoul
+  GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+  GCP_TF_SERVICE_ACCOUNT: ${{ vars.GCP_TF_SERVICE_ACCOUNT }}
+
+  # Parameter Manager (env-style payload)
+  TFVARS_PROJECT_ID: kdt2-final-project-t2
+  TFVARS_LOCATION: asia-northeast1
+  TFVARS_PARAMETER_ID: TERRAFORM_TFVARS
+  TFVARS_VERSION_ID: v7
+
+jobs:
+  plan:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false
+    name: Plan (GCP)
+    runs-on: [self-hosted, gcp-default]
+    defaults:
+      run:
+        working-directory: terraform/gcp/seoul-core
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify GCP auth inputs
+        run: |
+          set -euo pipefail
+          : "${GCP_WORKLOAD_IDENTITY_PROVIDER:?GCP_WORKLOAD_IDENTITY_PROVIDER is required}"
+          : "${GCP_TF_SERVICE_ACCOUNT:?GCP_TF_SERVICE_ACCOUNT is required}"
+
+      - id: auth
+        name: Authenticate to GCP (OIDC)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ env.GCP_TF_SERVICE_ACCOUNT }}
+          token_format: "access_token"
+          access_token_scopes: "https://www.googleapis.com/auth/cloud-platform"
+
+      - name: Ensure unzip is installed (runner prerequisite)
+        run: |
+          set -euo pipefail
+          if ! command -v unzip >/dev/null 2>&1; then
+            sudo apt-get update -y
+            sudo apt-get install -y unzip
+          fi
+
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_wrapper: false }
+
+      - name: Fetch tfvars from Parameter Manager (required)
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Parameter Manager endpoint override (required for regional params)
+          if [ "${TFVARS_LOCATION}" != "global" ]; then
+            gcloud --quiet config set api_endpoint_overrides/parametermanager \
+              "https://parametermanager.${TFVARS_LOCATION}.rep.googleapis.com/"
+          else
+            gcloud --quiet config unset api_endpoint_overrides/parametermanager || true
+          fi
+
+          # Some installs still have it under beta; handle both
+          if gcloud parametermanager --help >/dev/null 2>&1; then
+            PM=(gcloud parametermanager)
+          else
+            PM=(gcloud beta parametermanager)
+          fi
+
+          RESP="$("${PM[@]}" parameters versions describe "${TFVARS_VERSION_ID}" \
+            --project="${TFVARS_PROJECT_ID}" \
+            --location="${TFVARS_LOCATION}" \
+            --parameter="${TFVARS_PARAMETER_ID}" \
+            --format='json')"
+
+          data_b64="$(echo "${RESP}" | jq -r '.payload.data // empty')"
+          data_txt="$(echo "${RESP}" | jq -r '.payload.text // empty')"
+          outfile="$(mktemp "${RUNNER_TEMP}/gcp.XXXXXX.tfvars")"
+
+          if [ -n "${data_b64}" ]; then
+            printf '%s' "${data_b64}" | base64 -d > "${outfile}"
+          elif [ -n "${data_txt}" ]; then
+            printf '%s\n' "${data_txt}" > "${outfile}"
+          else
+            echo "Empty payload from Parameter Manager (check project/location/parameter/version/IAM)" >&2
+            echo "Response: ${RESP}" >&2
+            exit 1
+          fi
+          proj_line="$(awk -F'=' '/^[[:space:]]*gcp_project_id[[:space:]]*=/ {gsub(/"/, "", $2); gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2}' "${outfile}" | head -n1)"
+          if [ -z "${proj_line}" ]; then
+            echo "gcp_project_id not found in tfvars payload" >&2
+            exit 1
+          fi
+          echo "GCP_PROJECT_ID=${proj_line}" >> "$GITHUB_ENV"
+          echo "TF_VARS_FILE=${outfile}" >> "$GITHUB_ENV"
+
+      - name: Terraform init
+        run: |
+          set -euo pipefail
+          terraform init \
+            -backend-config="bucket=${TF_BACKEND_BUCKET}" \
+            -backend-config="prefix=${TF_BACKEND_PREFIX}"
+
+      - name: Terraform plan
+        run: terraform plan -input=false -var-file="${TF_VARS_FILE}"
+      - name: Cleanup tfvars
+        if: always()
+        run: |
+          set -euo pipefail
+          rm -f "${TF_VARS_FILE:-}"
+
+  apply:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.apply == 'apply'
+    name: Apply (GCP)
+    runs-on: [self-hosted, gcp-default]
+    defaults:
+      run:
+        working-directory: terraform/gcp/seoul-core
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify GCP auth inputs
+        run: |
+          set -euo pipefail
+          : "${GCP_WORKLOAD_IDENTITY_PROVIDER:?GCP_WORKLOAD_IDENTITY_PROVIDER is required}"
+          : "${GCP_TF_SERVICE_ACCOUNT:?GCP_TF_SERVICE_ACCOUNT is required}"
+
+      - id: auth
+        name: Authenticate to GCP (OIDC)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ env.GCP_TF_SERVICE_ACCOUNT }}
+          token_format: "access_token"
+          access_token_scopes: "https://www.googleapis.com/auth/cloud-platform"
+
+      - name: Ensure unzip is installed (runner prerequisite)
+        run: |
+          set -euo pipefail
+          if ! command -v unzip >/dev/null 2>&1; then
+            sudo apt-get update -y
+            sudo apt-get install -y unzip
+          fi
+
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_wrapper: false }
+
+      - name: Fetch tfvars from Parameter Manager (required)
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ "${TFVARS_LOCATION}" != "global" ]; then
+            gcloud --quiet config set api_endpoint_overrides/parametermanager \
+              "https://parametermanager.${TFVARS_LOCATION}.rep.googleapis.com/"
+          else
+            gcloud --quiet config unset api_endpoint_overrides/parametermanager || true
+          fi
+
+          if gcloud parametermanager --help >/dev/null 2>&1; then
+            PM=(gcloud parametermanager)
+          else
+            PM=(gcloud beta parametermanager)
+          fi
+
+          RESP="$("${PM[@]}" parameters versions describe "${TFVARS_VERSION_ID}" \
+            --project="${TFVARS_PROJECT_ID}" \
+            --location="${TFVARS_LOCATION}" \
+            --parameter="${TFVARS_PARAMETER_ID}" \
+            --format='json')"
+
+          data_b64="$(echo "${RESP}" | jq -r '.payload.data // empty')"
+          data_txt="$(echo "${RESP}" | jq -r '.payload.text // empty')"
+          outfile="$(mktemp "${RUNNER_TEMP}/gcp.XXXXXX.tfvars")"
+
+          if [ -n "${data_b64}" ]; then
+            printf '%s' "${data_b64}" | base64 -d > "${outfile}"
+          elif [ -n "${data_txt}" ]; then
+            printf '%s\n' "${data_txt}" > "${outfile}"
+          else
+            echo "Empty payload from Parameter Manager (check project/location/parameter/version/IAM)" >&2
+            echo "Response: ${RESP}" >&2
+            exit 1
+          fi
+          proj_line="$(awk -F'=' '/^[[:space:]]*gcp_project_id[[:space:]]*=/ {gsub(/"/, "", $2); gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2}' "${outfile}" | head -n1)"
+          if [ -z "${proj_line}" ]; then
+            echo "gcp_project_id not found in tfvars payload" >&2
+            exit 1
+          fi
+          echo "GCP_PROJECT_ID=${proj_line}" >> "$GITHUB_ENV"
+          echo "TF_VARS_FILE=${outfile}" >> "$GITHUB_ENV"
+
+      - name: Terraform init
+        run: |
+          set -euo pipefail
+          terraform init \
+            -backend-config="bucket=${TF_BACKEND_BUCKET}" \
+            -backend-config="prefix=${TF_BACKEND_PREFIX}"
+
+      - name: Terraform plan and apply
+        run: |
+          set -euo pipefail
+          planfile="${RUNNER_TEMP}/gcp-core.tfplan"
+          terraform plan -input=false -lock-timeout=10m -out="${planfile}" -var-file="${TF_VARS_FILE}"
+          terraform apply -input=false -auto-approve "${planfile}"
+          rm -f "${planfile}"
+      - name: Cleanup tfvars
+        if: always()
+        run: |
+          set -euo pipefail
+          rm -f "${TF_VARS_FILE:-}"

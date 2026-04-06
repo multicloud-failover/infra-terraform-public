@@ -1,0 +1,13 @@
+aws_region               = "ap-northeast-2"
+aws_bgp_asn              = 65001
+gcp_bgp_asn              = null
+vpn_name_prefix          = "aws-gcp"
+
+# Remote state locations (match your core stacks)
+aws_core_state_bucket    = "petcl-tfstate"
+aws_core_state_key       = "aws/seoul/core/terraform.tfstate"
+gcp_core_state_bucket    = "petcl-tfstate"
+gcp_core_state_prefix    = "gcp/seoul"
+
+# Optional: override route tables for VPN route propagation
+# aws_route_table_ids = ["rtb-xxxxxxxx", "rtb-yyyyyyyy"]

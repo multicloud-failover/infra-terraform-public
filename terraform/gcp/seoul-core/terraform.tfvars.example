@@ -1,0 +1,39 @@
+project        = "your-project-code"
+gcp_project_id = "your-gcp-project-id"
+gcp_region     = "your-gcp-region"
+region_alias   = "your-region-alias"
+
+# Multi-cloud CIDR plan: 10.<cloud_index*10+region_index>.0.0/16
+cloud_index   = 0
+region_index  = 0
+zone_suffixes = ["a", "b"]
+
+enable_private_google_access = true
+gke_gateway_api_channel       = "CHANNEL_STANDARD"
+service_networking_range_name = "gcp-services-range"
+service_networking_cidr       = "10.200.0.0/16"
+
+# Management VM
+mgmt_machine_type         = "e2-medium"
+mgmt_allowed_ssh_cidrs    = ["x.x.x.x/32"]
+mgmt_instance_name        = ""
+mgmt_service_account_id   = "your-mgmt-service-account-id"
+mgmt_service_account_roles = ["roles/editor", "roles/parametermanager.admin", "roles/container.admin"]
+mgmt_boot_disk_size_gb    = 30
+github_runner_label       = "gcp-default,gcp-platform"
+
+# GSA used by External Secrets (Workload Identity)
+gke_workload_sa_email = "external-secrets@your-gcp-project-id.iam.gserviceaccount.com"
+
+# External Secrets Operator identity (optional overrides)
+# external_secrets_namespace       = "external-secrets"
+# external_secrets_service_account = "external-secrets"
+
+# Certificate Manager (Argo CD)
+# Optional: override if the certificate name is not "petclinic"
+# argocd_cert_manager_certificate_id = "projects/your-gcp-project-id/locations/global/certificates/petclinic"
+# argocd_cert_manager_map_name       = "petclinic-map"
+# argocd_root_domain                 = "yourcloudless.site"
+# Restrict the Argo CD admin surface with Cloud Armor when you know the trusted source IPs.
+# argocd_allowed_cidrs               = ["x.x.x.x/32"]
+# argocd_security_policy_name        = "petclinic-argocd-allowlist"

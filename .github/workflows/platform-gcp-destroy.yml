@@ -1,0 +1,72 @@
+name: platform-gcp-destroy
+
+on:
+  workflow_dispatch:
+    inputs:
+      pm_project_id:
+        description: "Parameter Manager project ID"
+        required: true
+        default: "kdt2-final-project-t2"
+        type: string
+      pm_location:
+        description: "Parameter Manager location"
+        required: true
+        default: "asia-northeast1"
+        type: string
+      pm_parameter:
+        description: "Parameter Manager parameter name with platform env payload"
+        required: true
+        default: "platform-env"
+        type: string
+      pm_version:
+        description: "Parameter Manager version ID"
+        required: true
+        default: "v5"
+        type: string
+      config_file:
+        description: "Optional config file path in repo (overrides PM values)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+  GCP_TF_SERVICE_ACCOUNT: ${{ vars.GCP_TF_SERVICE_ACCOUNT }}
+
+jobs:
+  destroy:
+    name: Destroy platform (GCP)
+    runs-on: [self-hosted, gcp-platform]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify GCP auth inputs
+        run: |
+          set -euo pipefail
+          : "${GCP_WORKLOAD_IDENTITY_PROVIDER:?GCP_WORKLOAD_IDENTITY_PROVIDER is required}"
+          : "${GCP_TF_SERVICE_ACCOUNT:?GCP_TF_SERVICE_ACCOUNT is required}"
+      - name: Authenticate to GCP (OIDC)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ env.GCP_TF_SERVICE_ACCOUNT }}
+          token_format: "access_token"
+          access_token_scopes: "https://www.googleapis.com/auth/cloud-platform"
+      - name: Run destroy-platform.sh (GCP)
+        shell: bash
+        env:
+          CONFIG_PM_PROJECT_ID: ${{ inputs.pm_project_id }}
+          CONFIG_PM_LOCATION: ${{ inputs.pm_location }}
+          CONFIG_PM_PARAMETER: ${{ inputs.pm_parameter }}
+          CONFIG_PM_VERSION: ${{ inputs.pm_version }}
+          CONFIG_FILE: ${{ inputs.config_file }}
+        run: |
+          set -euo pipefail
+          if [ -n "$CONFIG_FILE" ]; then
+            ./scripts/gcp/destroy-platform.sh "$CONFIG_FILE"
+          else
+            ./scripts/gcp/destroy-platform.sh
+          fi

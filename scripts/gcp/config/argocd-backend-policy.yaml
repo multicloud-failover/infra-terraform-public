@@ -1,0 +1,12 @@
+apiVersion: networking.gke.io/v1
+kind: GCPBackendPolicy
+metadata:
+  name: __ARGOCD_BACKEND_POLICY_NAME__
+  namespace: __ARGOCD_NAMESPACE__
+spec:
+  default:
+    securityPolicy: __ARGOCD_SECURITY_POLICY_NAME__
+  targetRef:
+    group: ""
+    kind: Service
+    name: __ARGOCD_SERVER_SERVICE__

@@ -1,0 +1,29 @@
+provider:
+  name: aws
+
+policy: upsert-only
+registry: txt
+txtOwnerId: external-dns
+
+sources:
+  - ingress
+
+domainFilters:
+  - yourcloudless.site
+
+annotationFilter: external-dns.alpha.kubernetes.io/hostname
+
+extraArgs:
+  - --ingress-class=alb
+
+serviceAccount:
+  create: true
+  name: external-dns
+nodeSelector:
+  kubernetes.io/os: linux
+  workload: core
+tolerations:
+  - key: "workload"
+    operator: "Equal"
+    value: "core"
+    effect: "NoSchedule"

@@ -1,0 +1,64 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: __ARGOCD_GATEWAY_NAME__
+  namespace: __ARGOCD_NAMESPACE__
+  annotations:
+    networking.gke.io/certmap: "__ARGOCD_CERT_MAP_NAME__"
+spec:
+  gatewayClassName: __GATEWAY_CLASS_NAME__
+  addresses:
+    - type: NamedAddress
+      value: __ARGOCD_GATEWAY_ADDRESS_NAME__
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+    - name: https
+      protocol: HTTPS
+      port: 443
+      hostname: __ARGOCD_HOSTNAME__
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: __ARGOCD_ROUTE_NAME__
+  namespace: __ARGOCD_NAMESPACE__
+spec:
+  parentRefs:
+    - name: __ARGOCD_GATEWAY_NAME__
+      namespace: __ARGOCD_NAMESPACE__
+      sectionName: https
+  hostnames:
+    - __ARGOCD_HOSTNAME__
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: __ARGOCD_SERVER_SERVICE__
+          port: __ARGOCD_SERVER_PORT__
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: __ARGOCD_ROUTE_NAME__-redirect
+  namespace: __ARGOCD_NAMESPACE__
+spec:
+  parentRefs:
+    - name: __ARGOCD_GATEWAY_NAME__
+      namespace: __ARGOCD_NAMESPACE__
+      sectionName: http
+  hostnames:
+    - __ARGOCD_HOSTNAME__
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301

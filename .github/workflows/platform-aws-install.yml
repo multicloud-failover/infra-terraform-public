@@ -1,0 +1,58 @@
+name: platform-aws-install
+
+on:
+  workflow_dispatch:
+    inputs:
+      aws_region:
+        description: "AWS region (used for SSM lookup and defaults)"
+        required: true
+        default: "ap-northeast-2"
+        type: string
+      ssm_parameter:
+        description: "SSM parameter name containing PLATFORM_ENV payload"
+        required: true
+        default: "PLATFORM_ENV"
+        type: string
+      ssm_with_decryption:
+        description: "Use --with-decryption when reading SSM"
+        required: true
+        default: true
+        type: boolean
+      config_file:
+        description: "Optional config file path in repo (overrides SSM values)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  install:
+    name: Install platform (AWS)
+    runs-on: [self-hosted, aws-platform]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ inputs.aws_region }}
+          role-to-assume: ${{ vars.AWS_IAM_ROLE_ARN }}
+          role-session-name: gha-platform-aws-install
+      - name: Run install-platform.sh (AWS)
+        shell: bash
+        env:
+          AWS_REGION: ${{ inputs.aws_region }}
+          AWS_DEFAULT_REGION: ${{ inputs.aws_region }}
+          CONFIG_SSM_PARAMETER: ${{ inputs.ssm_parameter }}
+          CONFIG_SSM_REGION: ${{ inputs.aws_region }}
+          CONFIG_SSM_WITH_DECRYPTION: ${{ inputs.ssm_with_decryption }}
+          CONFIG_FILE: ${{ inputs.config_file }}
+        run: |
+          set -euo pipefail
+          if [ -n "$CONFIG_FILE" ]; then
+            ./scripts/aws/install-platform.sh "$CONFIG_FILE"
+          else
+            ./scripts/aws/install-platform.sh
+          fi

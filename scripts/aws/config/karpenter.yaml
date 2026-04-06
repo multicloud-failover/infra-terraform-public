@@ -1,0 +1,19 @@
+serviceAccount:
+  create: true
+  name: karpenter
+nodeSelector:
+  kubernetes.io/os: linux
+  workload: core
+tolerations:
+  - key: "workload"
+    operator: "Equal"
+    value: "core"
+    effect: "NoSchedule"
+controller:
+  env:
+    - name: AWS_REGION
+      value: ap-northeast-2
+    - name: AWS_DEFAULT_REGION
+      value: ap-northeast-2
+    - name: AWS_STS_REGIONAL_ENDPOINTS
+      value: regional

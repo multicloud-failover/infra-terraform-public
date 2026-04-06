@@ -1,0 +1,51 @@
+global:
+  nodeSelector:
+    kubernetes.io/os: linux
+    workload: core
+  tolerations:
+    - key: "workload"
+      operator: "Equal"
+      value: "core"
+      effect: "NoSchedule"
+
+server:
+  service:
+    type: ClusterIP
+
+  extraArgs:
+    - --insecure
+
+  ingress:
+    enabled: false
+
+extraObjects:
+  - apiVersion: networking.k8s.io/v1
+    kind: Ingress
+    metadata:
+      name: argocd-server
+      annotations:
+        alb.ingress.kubernetes.io/scheme: __ARGOCD_LB_SCHEME__
+        alb.ingress.kubernetes.io/target-type: ip
+        alb.ingress.kubernetes.io/listen-ports: '__ARGOCD_LISTEN_PORTS__'
+        __ARGOCD_INBOUND_CIDRS_ANNOTATION__
+        __ARGOCD_CERTIFICATE_ANNOTATION__
+        __ARGOCD_SSL_REDIRECT_ANNOTATION__
+    spec:
+      ingressClassName: alb
+      rules:
+        - http:
+            paths:
+              - path: /
+                pathType: Prefix
+                backend:
+                  service:
+                    name: argocd-server
+                    port:
+                      number: 80
+configs:
+  cm:
+    resource.customizations: |
+      apps/Deployment:
+        ignoreDifferences: |
+          jsonPointers:
+          - /spec/replicas

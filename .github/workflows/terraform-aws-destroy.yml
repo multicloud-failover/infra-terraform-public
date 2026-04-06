@@ -1,0 +1,94 @@
+name: terraform-aws-destroy
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type 'destroy' to confirm tearing down core"
+        required: true
+
+permissions:
+  id-token: write
+  contents: read
+  actions: read
+
+env:
+  AWS_REGION: ap-northeast-2
+  TF_IN_AUTOMATION: "true"
+  TF_BACKEND_BUCKET: petcl-tfstate
+  TF_BACKEND_DYNAMODB_TABLE: ""
+  TF_BACKEND_KEY_CORE: aws/seoul/core/terraform.tfstate
+  CORE_TFVARS_SSM_PARAM: CORE_TFVARS
+  CORE_DIR: terraform/aws/seoul-core
+
+jobs:
+  destroy:
+    if: github.event.inputs.confirm == 'destroy'
+    name: Destroy core
+    runs-on: [self-hosted, aws-default]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_IAM_ROLE_ARN }}
+          role-session-name: gha-destroy-core
+
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_wrapper: false }
+
+      - name: Fetch tfvars for core (SSM)
+        if: env.CORE_TFVARS_SSM_PARAM != ''
+        run: |
+          set -euo pipefail
+          outfile="$(mktemp "${RUNNER_TEMP}/core.XXXXXX.tfvars")"
+          : "${CORE_TFVARS_SSM_PARAM:?CORE_TFVARS_SSM_PARAM is required}"
+          aws ssm get-parameter \
+            --name "${CORE_TFVARS_SSM_PARAM}" \
+            --with-decryption \
+            --query 'Parameter.Value' \
+            --output text > "${outfile}"
+          echo "TF_VARS_CORE=${outfile}" >> "$GITHUB_ENV"
+
+      - name: Terraform init (core)
+        working-directory: ${{ env.CORE_DIR }}
+        run: |
+          set -euo pipefail
+          args=(
+            "-backend-config=bucket=${TF_BACKEND_BUCKET}"
+            "-backend-config=key=${TF_BACKEND_KEY_CORE}"
+            "-backend-config=region=${AWS_REGION}"
+            "-backend-config=encrypt=true"
+          )
+          if [ -n "${TF_BACKEND_DYNAMODB_TABLE}" ]; then
+            args+=("-backend-config=dynamodb_table=${TF_BACKEND_DYNAMODB_TABLE}")
+          fi
+          terraform init "${args[@]}"
+
+      - name: Terraform destroy (core)
+        working-directory: ${{ env.CORE_DIR }}
+        run: |
+          set -euo pipefail
+          destroy_args=()
+          if [ -n "${TF_VARS_CORE:-}" ] && [ -s "${TF_VARS_CORE}" ]; then
+            destroy_args+=("-var-file=${TF_VARS_CORE}")
+          fi
+          terraform destroy -input=false -auto-approve "${destroy_args[@]}"
+
+      - name: Verify core state removed
+        run: |
+          set -euo pipefail
+          state_file="s3://${TF_BACKEND_BUCKET}/${TF_BACKEND_KEY_CORE}"
+          if aws s3api head-object --bucket "${TF_BACKEND_BUCKET}" --key "${TF_BACKEND_KEY_CORE}" >/dev/null 2>&1; then
+            echo "WARN: core state still exists at ${state_file}. Manual cleanup may be required."
+          else
+            echo "Core state removed at ${state_file}."
+          fi
+      - name: Cleanup tfvars
+        if: always()
+        run: |
+          set -euo pipefail
+          rm -f "${TF_VARS_CORE:-}"
