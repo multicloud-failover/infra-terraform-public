@@ -31,9 +31,9 @@ jobs:
       run:
         working-directory: terraform/aws/seoul-core
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Configure AWS credentials (OIDC)
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           aws-region: ${{ env.AWS_REGION }}
           role-to-assume: ${{ vars.AWS_IAM_ROLE_ARN }}
@@ -45,7 +45,7 @@ jobs:
           : "${CORE_TFVARS_SSM_PARAM:?CORE_TFVARS_SSM_PARAM is required}"
           aws ssm get-parameter --name "${CORE_TFVARS_SSM_PARAM}" --with-decryption --query 'Parameter.Value' --output text > "${outfile}"
           echo "TF_VARS_FILE=${outfile}" >> "$GITHUB_ENV"
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@v4
         with: { terraform_wrapper: false }
       - name: Terraform init (core)
         run: |
@@ -73,9 +73,9 @@ jobs:
     name: Apply Core
     runs-on: [self-hosted, aws-default]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Configure AWS credentials (OIDC)
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           aws-region: ${{ env.AWS_REGION }}
           role-to-assume: ${{ vars.AWS_IAM_ROLE_ARN }}
@@ -87,7 +87,7 @@ jobs:
           : "${CORE_TFVARS_SSM_PARAM:?CORE_TFVARS_SSM_PARAM is required}"
           aws ssm get-parameter --name "${CORE_TFVARS_SSM_PARAM}" --with-decryption --query 'Parameter.Value' --output text > "${outfile}"
           echo "TF_VARS_CORE=${outfile}" >> "$GITHUB_ENV"
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@v4
         with: { terraform_wrapper: false }
       - name: Plan and apply core
         working-directory: terraform/aws/seoul-core
