@@ -33,9 +33,9 @@ jobs:
     name: Destroy platform (AWS)
     runs-on: [self-hosted, aws-platform]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Configure AWS credentials (OIDC)
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           aws-region: ${{ inputs.aws_region }}
           role-to-assume: ${{ vars.AWS_IAM_ROLE_ARN }}
