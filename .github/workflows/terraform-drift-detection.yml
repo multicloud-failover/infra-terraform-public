@@ -38,7 +38,7 @@ jobs:
       gcp_default_online: ${{ steps.check.outputs.gcp_default_online }}
     steps:
       - id: check
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const runners = await github.paginate(github.rest.actions.listSelfHostedRunnersForRepo, {
