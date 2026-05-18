@@ -28,7 +28,7 @@ locals {
 
 module "gke" {
   source  = "terraform-google-modules/kubernetes-engine/google//modules/private-cluster"
-  version = "~> 34.0"
+  version = "~> 44.1"
 
   project_id         = var.gcp_project_id
   name               = local.gke_name
