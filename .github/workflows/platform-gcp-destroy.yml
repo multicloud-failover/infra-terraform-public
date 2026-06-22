@@ -42,7 +42,7 @@ jobs:
     name: Destroy platform (GCP)
     runs-on: [self-hosted, gcp-platform]
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Verify GCP auth inputs
         run: |
           set -euo pipefail
