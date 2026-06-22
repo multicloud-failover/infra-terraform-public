@@ -37,7 +37,7 @@ jobs:
       run:
         working-directory: terraform/gcp/seoul-core
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Verify GCP auth inputs
         run: |
@@ -135,7 +135,7 @@ jobs:
       run:
         working-directory: terraform/gcp/seoul-core
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Verify GCP auth inputs
         run: |

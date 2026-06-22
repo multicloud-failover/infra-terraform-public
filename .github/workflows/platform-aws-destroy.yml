@@ -33,7 +33,7 @@ jobs:
     name: Destroy platform (AWS)
     runs-on: [self-hosted, aws-platform]
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v6
         with:

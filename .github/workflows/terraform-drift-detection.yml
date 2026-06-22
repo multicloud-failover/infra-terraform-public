@@ -38,7 +38,7 @@ jobs:
       gcp_default_online: ${{ steps.check.outputs.gcp_default_online }}
     steps:
       - id: check
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const runners = await github.paginate(github.rest.actions.listSelfHostedRunnersForRepo, {
@@ -67,7 +67,7 @@ jobs:
       run:
         working-directory: terraform/aws/seoul-core
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v6
         with:
@@ -144,7 +144,7 @@ jobs:
       run:
         working-directory: terraform/gcp/seoul-core
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Verify GCP auth inputs
         run: |
           set -euo pipefail
@@ -258,7 +258,7 @@ jobs:
       run:
         working-directory: terraform/vpn-aws-gcp
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v6
         with:
